@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VimeoGrab</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--ink:#101826;--paper:#e9edf2;--panel:#fff;--line:#cfd6e0;--mute:#5b667a;--acc:#1f4fff;--bad:#b3261e;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+main{max-width:660px;margin:0 auto;padding:28px 24px 40px}
+header{margin-bottom:20px}
+h1{margin:0;font:700 26px/1.1 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.02em}
+header p{margin:6px 0 0;color:var(--mute)}
+.warn{background:#fff3cf;color:#6b4a00;border-radius:8px;padding:10px 14px;margin-bottom:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px;display:grid;gap:16px}
+label{display:grid;gap:5px;font-weight:600}
+label small{font-weight:400;color:var(--mute)}
+input,select{font:inherit;color:var(--ink);background:#f7f9fc;border:1px solid var(--line);border-radius:6px;padding:9px 11px;width:100%}
+input:focus-visible,select:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px}.row input{flex:1}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+button{font:inherit;font-weight:600;border-radius:6px;padding:9px 16px;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff;padding:12px;font-size:15px}
+button.primary.stop{background:var(--ink);border-color:var(--ink)}
+button:hover{filter:brightness(.96)}
+.reel{margin-top:20px}
+.strip{position:relative;height:60px;background:var(--ink);border-radius:6px;overflow:hidden}
+.strip::before,.strip::after{content:"";position:absolute;left:0;right:0;height:6px;background:repeating-linear-gradient(90deg,var(--paper) 0 9px,transparent 9px 20px)}
+.strip::before{top:6px}.strip::after{bottom:6px}
+.fill{position:absolute;left:0;top:18px;bottom:18px;width:0;background:repeating-linear-gradient(90deg,var(--acc) 0 36px,transparent 36px 40px);transition:width .25s}
+.line{display:flex;justify-content:space-between;gap:12px;margin-top:10px}
+#st{font-weight:600}#st.bad{color:var(--bad)}
+#meta{color:var(--mute);font-variant-numeric:tabular-nums}
+details{margin-top:18px;color:var(--mute)}
+pre{margin:8px 0 0;max-height:180px;overflow:auto;background:var(--ink);color:#c9d3e6;border-radius:6px;padding:10px;font:12px/1.45 "Cascadia Mono",Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+button:disabled{opacity:.5;cursor:default}
+footer{margin-top:22px;display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+#ver{color:var(--mute)}
+#extmsg{flex-basis:100%;margin:0;color:var(--mute)}
+#upd button{margin-left:8px;padding:5px 12px}
+@media (prefers-reduced-motion:reduce){.fill{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>VimeoGrab</h1>
+  <p>Save embedded Vimeo videos to watch offline.</p>
+</header>
+<div id="warn" class="warn" hidden></div>
+<div id="upd" class="warn" hidden><span id="updtxt"></span> <button id="updbtn" type="button">Update now</button></div>
+
+<section class="card">
+  <label>Video link
+    <small>Paste the player link, or the whole &lt;iframe&gt; tag copied from DevTools.</small>
+    <input id="url" spellcheck="false" placeholder="https://player.vimeo.com/video/1250609809">
+  </label>
+  <label>Page the video is embedded on
+    <small>Sent as the Referer. This fixes most "privacy restricted" errors.</small>
+    <input id="ref" spellcheck="false" placeholder="https://thesite.com/course/lesson-1">
+  </label>
+  <label>Save to
+    <div class="row"><input id="dir" readonly><button id="pick" type="button">Browse</button></div>
+  </label>
+  <div class="grid">
+    <label>Quality
+      <select id="q">
+        <option value="best">Best available</option>
+        <option value="1080">1080p</option><option value="720">720p</option>
+        <option value="480">480p</option><option value="360">360p</option>
+      </select>
+    </label>
+    <label>Use login from
+      <select id="ck">
+        <option value="none">Not needed</option><option value="firefox">Firefox</option>
+        <option value="edge">Edge</option><option value="chrome">Chrome</option><option value="brave">Brave</option>
+      </select>
+    </label>
+  </div>
+  <button id="go" class="primary" type="button">Download</button>
+</section>
+
+<section class="reel">
+  <div class="strip"><div class="fill" id="fill"></div></div>
+  <div class="line"><span id="st">Ready</span><span id="meta"></span></div>
+</section>
+
+<details><summary>Log</summary><pre id="log"></pre></details>
+<footer>
+  <button id="ext" type="button">Get the browser extension</button>
+  <span id="ver"></span>
+  <p id="extmsg"></p>
+</footer>
+</main>
+
+<script type="module">
+const T = window.__TAURI__, inv = T.core.invoke, $ = id => document.getElementById(id);
+const S = JSON.parse(localStorage.getItem('vg') || '{}');
+['ref', 'q', 'ck'].forEach(k => { if (S[k]) $(k).value = S[k]; });
+$('dir').value = S.dir || await inv('default_dir');
+
+const st = (t, bad) => { $('st').textContent = t; $('st').className = bad ? 'bad' : ''; };
+const bar = p => { $('fill').style.width = Math.min(100, p) + '%'; };
+const clean = v => {
+  const m = v.match(/https?:\/\/player\.vimeo\.com\/video\/[^\s"'<>]+/i);
+  return (m ? m[0] : v.trim()).replace(/&amp;/g, '&');
+};
+$('url').addEventListener('change', () => { $('url').value = clean($('url').value); });
+
+
+T.event.listen('progress', e => {
+  const [p, s, eta] = e.payload.split('|');
+  const n = parseFloat(p);
+  if (!isNaN(n)) bar(n);
+  $('meta').textContent = `${p.trim()}  ${s.trim()}  ETA ${(eta || '').trim()}`;
+  st('Downloading');
+});
+T.event.listen('log', e => { $('log').textContent += e.payload + '\n'; $('log').scrollTop = 1e9; });
+
+T.event.listen('setup', e => { $('warn').hidden = !e.payload; $('warn').textContent = e.payload; });
+(async () => {
+  $('go').disabled = true;
+  try { await inv('setup_tools'); $('warn').hidden = true; }
+  catch (err) { $('warn').hidden = false; $('warn').textContent = String(err); }
+  $('go').disabled = false;
+  try {
+    const u = await inv('check_update');
+    if (u) {
+      $('upd').hidden = false;
+      $('updtxt').textContent = `VimeoGrab ${u.version} is available.`;
+      $('updbtn').onclick = () => { $('updbtn').disabled = true; inv('apply_update', { url: u.url }).catch(e => { $('updtxt').textContent = String(e); }); };
+    }
+  } catch {}
+})();
+T.app.getVersion().then(v => { $('ver').textContent = 'v' + v; });
+$('ext').onclick = async () => {
+  try {
+    await inv('open_ext_folder');
+    $('extmsg').textContent = 'Folder opened. In your browser go to chrome://extensions, turn on Developer mode, click Load unpacked, and pick that folder.';
+  } catch (e) { $('extmsg').textContent = String(e); }
+};
+
+T.event.listen('ext-job', e => {
+  try {
+    const j = JSON.parse(e.payload);
+    $('url').value = j.url;
+    if (j.referer) $('ref').value = j.referer;
+    if (!busy) $('go').click();
+  } catch {}
+});
+
+$('pick').onclick = async () => {
+  const d = await T.dialog.open({ directory: true, defaultPath: $('dir').value });
+  if (d) $('dir').value = d;
+};
+
+let busy = false;
+const setBusy = b => {
+  busy = b;
+  $('go').textContent = b ? 'Cancel' : 'Download';
+  $('go').classList.toggle('stop', b);
+};
+
+$('go').onclick = async () => {
+  if (busy) { await inv('cancel'); return; }
+  const url = clean($('url').value);
+  if (!url) return st('Paste a video link first.', true);
+  $('url').value = url;
+  localStorage.setItem('vg', JSON.stringify({ ref: $('ref').value, q: $('q').value, ck: $('ck').value, dir: $('dir').value }));
+  $('log').textContent = ''; $('meta').textContent = '';
+  bar(0); setBusy(true); st('Starting');
+  try {
+    await inv('download', { req: { url, referer: $('ref').value.trim(), outDir: $('dir').value, quality: $('q').value, browser: $('ck').value } });
+    bar(100); st('Saved to ' + $('dir').value);
+  } catch (e) {
+    st(String(e), true);
+  } finally {
+    setBusy(false);
+  }
+};
+</script>
+</body>
+</html>
